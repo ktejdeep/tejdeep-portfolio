@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recall · Local archive</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1100px;padding:4vh 6vw;background:#161715;color:#f3f4ed;font:16px/1.45 system-ui,sans-serif}
+header,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #45463e;padding-bottom:22px}
+h1{font-size:clamp(70px,12vw,152px);line-height:1;letter-spacing:-.085em;margin:.34em 0}
+header span:before{content:"";display:inline-block;width:12px;height:16px;background:#d6ff18;clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%);margin-right:10px}
+input,textarea,button{font:inherit;border:1px solid #606257;color:inherit;background:transparent}
+input,textarea{width:100%;padding:15px;border-radius:5px}
+input{font-size:clamp(18px,3vw,28px);letter-spacing:-.03em;background:#242521}
+textarea{resize:vertical;min-height:9em;margin:15px 0}
+button{border-radius:40px;padding:9px 18px;cursor:pointer}
+button:hover,button[type=submit],mark{background:#d6ff18;color:#141510}
+:focus-visible{outline:2px solid #d6ff18;outline-offset:3px}
+#status,#count,small{color:#b3b5ad}
+#count{margin:18px 0}
+article{padding:24px 0;border-top:1px solid #45463e;overflow-wrap:anywhere}
+a{color:#d6ff18;text-underline-offset:4px}
+blockquote{font-size:clamp(21px,3.2vw,32px);line-height:1.23;letter-spacing:-.035em;margin:12px 0}
+p{margin:8px 0}dialog{width:min(560px,94vw);color:inherit;background:#232420;border:1px solid #606257;padding:28px}
+dialog::backdrop{background:#000b}#error{color:#ffbaa3}
+</style>
+</head>
+<body>
+<header><span>Local archive</span><button id="open">Import Markdown ↗</button></header>
+<main>
+<h1>Recall</h1>
+<input type="search" placeholder="Search a phrase, note or site" aria-label="Search saved highlights" maxlength="200" id="query">
+<p id="status" role="status"></p>
+<p id="count" aria-live="polite"></p>
+<div id="results"></div>
+</main>
+<dialog aria-labelledby="title">
+<form>
+<section><strong id="title">Import highlights</strong><button type="button" id="cancel">Close</button></section>
+<p>Copy Markdown from Web Highlighter &amp; Recall. Importing a saved passage again replaces its note.</p>
+<textarea required aria-label="Markdown export" placeholder="Paste your export here"></textarea>
+<section><button type="button" id="example">Fill example</button><button type="submit">Import</button></section>
+<p id="error" role="alert"></p>
+</form>
+</dialog>
+<script>
+const $ = s => document.querySelector(s);
+const dialog = $('dialog');
+$('#open').onclick = () => { $('#error').textContent=''; dialog.showModal() };
+$('#cancel').onclick = () => dialog.close();
+$('#example').onclick = () => {
+  $('textarea').value = '- [SQLite FTS5](https://sqlite.org/fts5.html)\n  - **Highlight:** Rank search results with BM25.\n    - *Note:* Try weighting the quote above the page title.\n- [Web Animations](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API)\n  - **Highlight:** Control an animation from JavaScript.\n    - *Note:* Pause motion when the tab is hidden.';
+};
+function append(parent,tag,text) {
+  const el=document.createElement(tag);
+  el.textContent=text;
+  parent.append(el);
+  return el;
+}
+let latest=0;
+async function refresh(){
+  const ticket=++latest;
+  const query=$('#query').value;
+  const results=$('#results');
+  try {
+    const res=await fetch('/api/clips?q='+encodeURIComponent(query));
+    if(!res.ok) throw new Error();
+    const {clips,total}=await res.json();
+    if(ticket!==latest)return;
+    results.replaceChildren();
+    $('#count').textContent=total ? (clips.length ? 'Showing '+clips.length+' · '+total+' saved' : 'No matches. Try a different word.') : 'Import your first highlight or try the example in Import Markdown.';
+    const tokens=query.match(/[\p{L}\p{M}\p{N}]+/gu);
+    for(const row of clips){
+      const item=append(results,'article','');
+      const a=append(item,'a',row.title+' ↗');
+      a.href=row.url;
+      a.target='_blank';
+      a.rel='noopener noreferrer';
+      append(item,'small',' · '+new URL(row.url).hostname);
+      const quote=append(item,'blockquote','');
+      const parts=tokens ? row.quote.split(new RegExp('('+tokens.join('|')+')','igu')) : [row.quote];
+      parts.forEach((s,i)=>i%2?append(quote,'mark',s):quote.append(s));
+      if(row.note) append(item,'p',row.note);
+    }
+  } catch {
+    if(ticket===latest) $('#count').textContent='Cannot search. Check the local server.';
+  }
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const button=$('button[type=submit]');
+  button.disabled=true;
+  try{
+    const res=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({markdown:$('textarea').value})});
+    const data=await res.json();
+    if(!res.ok) throw new Error(data.error);
+    $('#status').textContent=data.processed+' processed · '+data.added+' new';
+    $('#query').value=$('textarea').value='';
+    dialog.close();
+    refresh();
+  }catch(err){ $('#error').textContent=err.message }
+  finally{button.disabled=false}
+};
+if(location.hostname==='127.0.0.1'){
+  $('#query').oninput=refresh;
+  refresh();
+}else{
+  $('#open').hidden=$('#query').hidden=true;
+  $('#status').textContent='The archive runs on your computer so your highlights stay local.';
+  append($('#results'),'a','Try the portfolio demo ↗').href='https://ktejdeep.github.io/tejdeep-portfolio/#recall';
+  append($('#results'),'p','');
+  append($('#results'),'a','Run the local archive ↗').href='https://github.com/ktejdeep/tejdeep-portfolio/tree/main/recall';
+}
+</script>
+</body>
+</html>
